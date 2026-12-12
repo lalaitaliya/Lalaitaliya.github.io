@@ -1,9 +1,11 @@
 /* ==========================================================================
-   Play My CV — FC Barcelona Penalty Shootout Engine (HTML5 Canvas 60fps)
+   Play My CV — FC Barcelona Penalty Shootout Engine (Balanced Difficulty)
    - Lionel Messi (#10) in FC Barcelona Blaugrana jersey at Camp Nou
    - Direct Mouse Click & Touchscreen Tap/Drag Aiming + Instant Shoot
-   - Realistic Dynamic Goalkeeper Reaction & Dive Physics
-   - 250 pts per Goal -> Sequential CV Unlocks at 500, 1000, 1500, 2000, 2500
+   - Tuned goalkeeper reaction time, patrol/dive speed, and dive reach:
+     * Corner & well-aimed shots score most of the time
+     * Central or poorly aimed shots are usually saved
+   - +250 pts per Goal -> CV unlocks at 500, 1000, 1500, 2000, 2500 pts
    ========================================================================== */
 
 (function () {
@@ -13,7 +15,6 @@
   const ctx = canvas.getContext('2d');
   const STORAGE_KEY = 'lala_guluzade_penalty_cv_score_v1';
 
-  // Milestones: 250 pts per goal; 1 CV section unlocked per 500-pt level
   const MILESTONES = [
     { id: 'unlock-level-1', points: 500, title: 'About Me' },
     { id: 'unlock-level-2', points: 1000, title: 'Education & Achievements' },
@@ -22,7 +23,6 @@
     { id: 'unlock-level-5', points: 2500, title: 'Complete CV Dossier' }
   ];
 
-  // DOM HUD elements
   const scoreEl = document.getElementById('hud-score');
   const goalsEl = document.getElementById('hud-goals');
   const levelEl = document.getElementById('hud-level');
@@ -34,7 +34,6 @@
   const soundToggleBtn = document.getElementById('sound-toggle-btn');
   const resetBtn = document.getElementById('reset-game-btn');
 
-  // Game persistent state
   let score = 0;
   let goals = 0;
   let shots = 0;
@@ -47,11 +46,8 @@
       goals = saved.goals || Math.floor(score / 250);
       shots = saved.shots || goals;
     }
-  } catch (e) {
-    // Ignore storage restriction errors
-  }
+  } catch (e) {}
 
-  // Lightweight procedural Web Audio synthesizer (zero external audio lag)
   let audioCtx = null;
   function playTone(type) {
     if (!soundEnabled) return;
@@ -96,28 +92,26 @@
         osc.start(now);
         osc.stop(now + 0.24);
       }
-    } catch (err) {
-      // Ignore audio block
-    }
+    } catch (err) {}
   }
 
-  // Normalized coordinate system (0..1) so gameplay is identical at every resolution
   const state = {
     phase: 'aiming', // 'aiming' | 'runup' | 'flight' | 'result'
     phaseTime: 0,
-    aimX: 0.5,       // Normalized inside goal [0..1]
-    aimY: 0.35,      // Normalized inside goal [0..1] (0 = top bar, 1 = ground)
-    shotTargetX: 0.5,
-    shotTargetY: 0.35,
+    aimX: 0.16,      // Default aim toward left corner
+    aimY: 0.26,      // Upper-side corner target
+    shotTargetX: 0.16,
+    shotTargetY: 0.26,
     ballX: 0.5,
     ballY: 0.84,
     ballScale: 1.0,
     ballSpin: 0,
     ballDeflectVx: 0,
     ballDeflectVy: 0,
-    keeperX: 0.5,    // Normalized across goal [0.12..0.88]
+    keeperX: 0.5,
     keeperDir: 1,
-    keeperSpeed: 0.52,
+    keeperSpeed: 0.34, // Moderate patrol speed so corners open up cleanly
+    keeperDiveDelay: 0.11, // Slight human reaction delay after ball leaves foot
     keeperDiveX: 0,
     keeperDiveY: 0,
     keeperDiveAngle: 0,
@@ -148,7 +142,6 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  // Geometry helpers in pixel space
   function getPitchMetrics() {
     const horizonY = ch * 0.37;
     const goalWidth = Math.min(cw * 0.56, ch * 0.88);
@@ -173,7 +166,6 @@
     };
   }
 
-  // Map screen client coordinates to normalized goal aim [0..1, 0..1]
   function updateAimFromClient(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const px = clientX - rect.left;
@@ -186,7 +178,6 @@
     state.aimY = normY;
   }
 
-  // Trigger Messi's shot immediately toward current aim
   function triggerShot() {
     if (state.phase !== 'aiming') return;
 
@@ -196,15 +187,19 @@
     state.shotTargetY = state.aimY;
     state.keeperStartX = state.keeperX;
 
-    // Goalkeeper reads the shot dynamically with realistic human anticipation
-    const isCorner = state.shotTargetX < 0.24 || state.shotTargetX > 0.76;
-    const isTopShelf = state.shotTargetY < 0.28;
-    const readError = (Math.random() - 0.5) * (isCorner ? 0.38 : 0.24);
-    state.keeperTargetX = Math.max(0.1, Math.min(0.9, state.shotTargetX + readError));
-    state.keeperTargetY = Math.max(0.18, Math.min(0.85, state.shotTargetY + (isTopShelf ? 0.14 : 0)));
+    // Balanced goalkeeper anticipation:
+    // - Corner shots (x < 0.25 or x > 0.75) have larger anticipation error so corners score often
+    // - Central shots (x near 0.5) are tracked closely so central shots are usually saved
+    const edgeDistance = Math.abs(state.shotTargetX - 0.5); // 0 = dead center, ~0.45 = far corner
+    const isCorner = edgeDistance > 0.23;
+    const errorSpan = isCorner ? 0.46 : 0.14;
+    const biasAwayFromCorner = isCorner ? (state.shotTargetX > 0.5 ? -0.14 : 0.14) : 0;
+    const readError = (Math.random() - 0.5) * errorSpan + biasAwayFromCorner;
+
+    state.keeperTargetX = Math.max(0.14, Math.min(0.86, state.shotTargetX + readError));
+    state.keeperTargetY = Math.max(0.24, Math.min(0.84, state.shotTargetY + 0.12));
   }
 
-  // Direct Mouse & Touchscreen Controls on Canvas
   let pointerDownPos = null;
   let activePointerType = 'mouse';
 
@@ -221,10 +216,8 @@
     updateAimFromClient(e.clientX, e.clientY);
 
     if (activePointerType === 'mouse') {
-      // Desktop: 1 click anywhere on the stadium/goal aims & shoots immediately!
       triggerShot();
     } else {
-      // Touch: record start point so both instant 1-tap AND drag-to-aim work smoothly
       pointerDownPos = { x: e.clientX, y: e.clientY };
       if (canvas.setPointerCapture) {
         try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
@@ -268,7 +261,7 @@
   }
 
   function spawnCelebrationConfetti(cx, cy) {
-    const colors = ['#a50044', '#004d98', '#fbbf24', '#ffffff', '#10b981'];
+    const colors = ['#e11d48', '#3b82f6', '#fbbf24', '#ffffff', '#10b981'];
     for (let i = 0; i < 42; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 2 + Math.random() * 5.5;
@@ -361,13 +354,11 @@
     state.bannerText = '';
   }
 
-  // Update simulation step
   function update(dt) {
     state.crowdPhase += dt * 3.2;
     state.ledScroll = (state.ledScroll + dt * 55) % 420;
     state.netRipplePower *= Math.pow(0.08, dt);
 
-    // Update confetti
     for (let i = state.confetti.length - 1; i >= 0; i--) {
       const c = state.confetti[i];
       c.x += c.vx;
@@ -378,20 +369,18 @@
     }
 
     if (state.phase === 'aiming') {
-      // Dynamic athletic goalkeeper patrol with realistic pace variation
-      const speedMod = 0.85 + 0.35 * Math.sin(state.crowdPhase * 1.4);
+      const speedMod = 0.85 + 0.25 * Math.sin(state.crowdPhase * 1.3);
       state.keeperX += state.keeperDir * state.keeperSpeed * speedMod * dt;
-      if (state.keeperX > 0.84) {
-        state.keeperX = 0.84;
+      if (state.keeperX > 0.78) {
+        state.keeperX = 0.78;
         state.keeperDir = -1;
-      } else if (state.keeperX < 0.16) {
-        state.keeperX = 0.16;
+      } else if (state.keeperX < 0.22) {
+        state.keeperX = 0.22;
         state.keeperDir = 1;
       }
     } else if (state.phase === 'runup') {
-      // Fast, snappy 0.18s Messi approach & left-foot strike
       state.phaseTime += dt;
-      if (state.phaseTime >= 0.18) {
+      if (state.phaseTime >= 0.16) {
         state.phase = 'flight';
         state.phaseTime = 0;
         shots++;
@@ -399,37 +388,39 @@
       }
     } else if (state.phase === 'flight') {
       state.phaseTime += dt;
-      const flightDuration = 0.38;
+      const flightDuration = 0.40;
       const t = Math.min(1, state.phaseTime / flightDuration);
-      const ease = 1 - Math.pow(1 - t, 2.1);
+      const ease = 1 - Math.pow(1 - t, 2.0);
 
       const m = getPitchMetrics();
       const targetPxX = m.goalLeft + state.shotTargetX * m.goalWidth;
       const targetPxY = m.goalTop + state.shotTargetY * m.goalHeight;
 
-      // Subtle Messi left-footed curl arc
-      const curlOffset = Math.sin(t * Math.PI) * (state.shotTargetX - 0.5) * 44;
+      const curlOffset = Math.sin(t * Math.PI) * (state.shotTargetX - 0.5) * 40;
       const currX = m.spotX + (targetPxX - m.spotX) * ease + curlOffset;
-      const currY = m.spotY + (targetPxY - m.spotY) * ease - Math.sin(t * Math.PI) * 26;
+      const currY = m.spotY + (targetPxY - m.spotY) * ease - Math.sin(t * Math.PI) * 24;
 
       state.ballX = currX / cw;
       state.ballY = currY / ch;
       state.ballScale = 1.0 - ease * 0.48;
       state.ballSpin += dt * 22;
 
-      // Goalkeeper dives dynamically toward shot
-      const diveT = Math.min(1, t * 1.15);
-      const diveEase = 1 - Math.pow(1 - diveT, 2.4);
+      // Goalkeeper reacts after a realistic reaction window & dives with moderate speed
+      const diveElapsed = Math.max(0, state.phaseTime - state.keeperDiveDelay);
+      const diveT = Math.min(1, diveElapsed / (flightDuration - state.keeperDiveDelay));
+      const diveEase = 1 - Math.pow(1 - diveT, 1.85);
+
       state.keeperX = state.keeperStartX + (state.keeperTargetX - state.keeperStartX) * diveEase;
       const diveDelta = state.keeperTargetX - state.keeperStartX;
-      state.keeperDiveAngle = Math.max(-1.15, Math.min(1.15, diveDelta * 2.4)) * diveEase;
+      state.keeperDiveAngle = Math.max(-1.05, Math.min(1.05, diveDelta * 2.1)) * diveEase;
       state.keeperDiveY = (state.keeperTargetY - 0.72) * diveEase;
 
       if (t >= 1) {
-        // Check save vs goal
+        // Balanced save hitbox: saves central/near-keeper shots, lets well-placed corners score reliably
         const horizDiff = Math.abs(state.shotTargetX - state.keeperX);
-        const vertReach = Math.abs(state.shotTargetY - (0.62 + state.keeperDiveY * 0.65));
-        const isSaved = horizDiff < 0.135 && vertReach < 0.28;
+        const isCornerShot = Math.abs(state.shotTargetX - 0.5) > 0.25;
+        const saveRadiusX = isCornerShot ? 0.085 : 0.145;
+        const isSaved = horizDiff < saveRadiusX;
 
         state.phase = 'result';
         state.phaseTime = 0;
@@ -437,9 +428,9 @@
         if (isSaved) {
           playTone('save');
           state.bannerText = 'SAVED BY THE KEEPER!';
-          state.bannerSub = 'Aim closer to the top corners!';
+          state.bannerSub = 'Aim right into the side corners!';
           state.bannerColor = '#f87171';
-          state.ballDeflectVx = (state.shotTargetX >= state.keeperX ? 1 : -1) * 190;
+          state.ballDeflectVx = (state.shotTargetX >= state.keeperX ? 1 : -1) * 185;
           state.ballDeflectVy = -110;
           saveProgress();
           syncVaultUI(false);
@@ -448,7 +439,7 @@
           goals++;
           score += 250;
           state.bannerText = 'GOOOAL! +250 PTS';
-          state.bannerSub = 'MESSI #10 FINDS THE NET!';
+          state.bannerSub = 'MESSI #10 SCORES IN STYLE!';
           state.bannerColor = '#fbbf24';
           state.netRippleX = state.shotTargetX;
           state.netRippleY = state.shotTargetY;
@@ -465,18 +456,16 @@
         state.ballY += (state.ballDeflectVy * dt) / ch;
         state.ballDeflectVy += 420 * dt;
       }
-      if (state.phaseTime >= 0.78) {
+      if (state.phaseTime >= 0.75) {
         resetRound();
       }
     }
   }
 
-  // Render FC Barcelona Camp Nou Stadium, Goal, Goalkeeper, Messi & Ball
   function render() {
     const m = getPitchMetrics();
     ctx.clearRect(0, 0, cw, ch);
 
-    // 1. Twilight Camp Nou Sky
     const skyGrad = ctx.createLinearGradient(0, 0, 0, m.horizonY);
     skyGrad.addColorStop(0, '#040814');
     skyGrad.addColorStop(0.55, '#0b1936');
@@ -484,7 +473,6 @@
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, cw, m.horizonY);
 
-    // 2. Stadium Floodlights & Volumetric Beams
     const lightPositions = [cw * 0.14, cw * 0.86];
     lightPositions.forEach(function (lx) {
       const beam = ctx.createRadialGradient(lx, ch * 0.08, 4, lx, ch * 0.18, cw * 0.34);
@@ -496,12 +484,10 @@
       ctx.arc(lx, ch * 0.14, cw * 0.34, 0, Math.PI * 2);
       ctx.fill();
 
-      // Floodlight bank housing
       ctx.fillStyle = '#e2e8f0';
       ctx.fillRect(lx - 22, ch * 0.05, 44, 12);
     });
 
-    // 3. Blaugrana Tiered Stadium Stands & Cheering Crowd
     const standTop = ch * 0.15;
     const standHeight = m.horizonY - standTop;
     const stripeCount = 14;
@@ -511,7 +497,6 @@
       ctx.fillRect(i * stripeW, standTop, stripeW + 1, standHeight);
     }
 
-    // Crowd shimmer dots
     for (let row = 0; row < 4; row++) {
       const cy = standTop + 10 + row * (standHeight * 0.2);
       for (let col = 0; col < 36; col++) {
@@ -524,7 +509,6 @@
       }
     }
 
-    // 4. Perimeter LED Advertising Board ("MES QUE UN CLUB • LALA GULUZADE")
     const ledH = 16;
     ctx.fillStyle = '#070d1a';
     ctx.fillRect(0, m.horizonY - ledH, cw, ledH);
@@ -533,10 +517,8 @@
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.fillStyle = '#fbbf24';
     const ledText = 'FC BARCELONA • CAMP NOU • LALA GULUZADE #10 • SCORE GOALS TO UNLOCK CV   ★   ';
-    const textX = -state.ledScroll;
-    ctx.fillText(ledText + ledText, textX, m.horizonY - 4);
+    ctx.fillText(ledText + ledText, -state.ledScroll, m.horizonY - 4);
 
-    // 5. Lush Striped Camp Nou Pitch Grass
     const turfGrad = ctx.createLinearGradient(0, m.horizonY, 0, ch);
     turfGrad.addColorStop(0, '#15803d');
     turfGrad.addColorStop(0.5, '#166534');
@@ -544,7 +526,6 @@
     ctx.fillStyle = turfGrad;
     ctx.fillRect(0, m.horizonY, cw, ch - m.horizonY);
 
-    // Perspective grass mowing bands
     const bandCount = 7;
     for (let b = 0; b < bandCount; b++) {
       if (b % 2 === 0) {
@@ -555,7 +536,6 @@
       }
     }
 
-    // White Penalty Box & Penalty Spot Markings
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
@@ -565,13 +545,11 @@
     ctx.lineTo(cw * 0.86, m.goalBottom);
     ctx.stroke();
 
-    // Penalty Spot
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.ellipse(m.spotX, m.spotY + 6, 8, 3.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 6. Goal Frame & Dynamic Net Mesh
     ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
     ctx.fillRect(m.goalLeft, m.goalTop, m.goalWidth, m.goalHeight);
 
@@ -596,7 +574,6 @@
       ctx.stroke();
     }
 
-    // White Aluminum Goalposts & Crossbar
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 6;
     ctx.lineCap = 'round';
@@ -607,57 +584,51 @@
     ctx.lineTo(m.goalRight, m.goalBottom);
     ctx.stroke();
 
-    // 7. Dynamic Athletic Goalkeeper
+    // Goalkeeper
     const gkPxX = m.goalLeft + state.keeperX * m.goalWidth;
-    const gkBaseY = m.goalBottom - 4 + state.keeperDiveY * (m.goalHeight * 0.55);
-    const gkScale = m.goalHeight / 155;
+    const gkBaseY = m.goalBottom - 4 + state.keeperDiveY * (m.goalHeight * 0.45);
+    const gkScale = m.goalHeight / 160;
 
     ctx.save();
-    ctx.translate(gkPxX, gkBaseY - 26 * gkScale);
+    ctx.translate(gkPxX, gkBaseY - 25 * gkScale);
     ctx.rotate(state.keeperDiveAngle);
     ctx.scale(gkScale, gkScale);
 
-    // Goalkeeper shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(0, 28, 20, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 28, 19, 5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Legs
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.moveTo(-7, 6);
-    ctx.lineTo(-10, 26);
+    ctx.lineTo(-9, 26);
     ctx.moveTo(7, 6);
-    ctx.lineTo(10, 26);
+    ctx.lineTo(9, 26);
     ctx.stroke();
 
-    // Keeper Neon-Volt / Emerald Kit Torso
     ctx.fillStyle = '#10b981';
     ctx.beginPath();
-    ctx.roundRect(-13, -18, 26, 26, 6);
+    ctx.roundRect(-12, -18, 24, 26, 6);
     ctx.fill();
 
-    // Outstretched Arms & Gloves
-    const armLift = state.phase === 'flight' ? -18 : -6 + Math.sin(state.crowdPhase * 2) * 3;
+    const armLift = state.phase === 'flight' ? -16 : -6 + Math.sin(state.crowdPhase * 2) * 3;
     ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 5.5;
+    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.moveTo(-12, -13);
-    ctx.lineTo(-27, armLift);
-    ctx.moveTo(12, -13);
-    ctx.lineTo(27, armLift);
+    ctx.moveTo(-11, -13);
+    ctx.lineTo(-24, armLift);
+    ctx.moveTo(11, -13);
+    ctx.lineTo(24, armLift);
     ctx.stroke();
 
-    // Goalkeeper Gloves
     ctx.fillStyle = '#fbbf24';
     ctx.beginPath();
-    ctx.arc(-28, armLift, 5, 0, Math.PI * 2);
-    ctx.arc(28, armLift, 5, 0, Math.PI * 2);
+    ctx.arc(-25, armLift, 4.8, 0, Math.PI * 2);
+    ctx.arc(25, armLift, 4.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Head
     ctx.fillStyle = '#f1c27d';
     ctx.beginPath();
     ctx.arc(0, -26, 8, 0, Math.PI * 2);
@@ -669,12 +640,11 @@
 
     ctx.restore();
 
-    // 8. Interactive Aiming Reticle & Trajectory Preview (During Aiming)
+    // Interactive Aiming Reticle
     if (state.phase === 'aiming') {
       const targetX = m.goalLeft + state.aimX * m.goalWidth;
       const targetY = m.goalTop + state.aimY * m.goalHeight;
 
-      // Dotted trajectory preview line from ball to target
       ctx.save();
       ctx.setLineDash([6, 6]);
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
@@ -685,7 +655,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Pulsing target crosshair
       const pulse = 1 + Math.sin(state.crowdPhase * 2.5) * 0.14;
       ctx.save();
       ctx.translate(targetX, targetY);
@@ -715,7 +684,7 @@
       ctx.restore();
     }
 
-    // 9. Football (with spin & turf shadow)
+    // Football
     const bx = state.ballX * cw;
     const by = state.ballY * ch;
     const br = 13 * state.ballScale;
@@ -736,7 +705,6 @@
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Pentagon center patch
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     for (let p = 0; p < 5; p++) {
@@ -750,9 +718,9 @@
     ctx.fill();
     ctx.restore();
 
-    // 10. Lionel Messi (#10) in FC Barcelona Blaugrana Jersey
+    // Lionel Messi (#10) in FC Barcelona Blaugrana Jersey
     const messiScale = Math.min(cw, ch) / 390;
-    const runOffset = state.phase === 'runup' ? (state.phaseTime / 0.18) * 14 : (state.phase === 'flight' ? 14 : 0);
+    const runOffset = state.phase === 'runup' ? (state.phaseTime / 0.16) * 14 : (state.phase === 'flight' ? 14 : 0);
     const messiX = m.spotX - 38 * messiScale + runOffset * 0.65;
     const messiY = m.spotY + 12 * messiScale - runOffset * 0.45;
     const kickSwing = (state.phase === 'flight' && state.phaseTime < 0.22) ? -0.85 : (state.phase === 'runup' ? 0.45 : 0);
@@ -761,13 +729,11 @@
     ctx.translate(messiX, messiY);
     ctx.scale(messiScale, messiScale);
 
-    // Shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
     ctx.beginPath();
     ctx.ellipse(0, 4, 22, 6, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Right planted leg
     ctx.strokeStyle = '#002b5c';
     ctx.lineWidth = 7;
     ctx.lineCap = 'round';
@@ -775,11 +741,9 @@
     ctx.moveTo(-6, -24);
     ctx.lineTo(-9, 0);
     ctx.stroke();
-    // Gold/White Boot
     ctx.fillStyle = '#fbbf24';
     ctx.fillRect(-13, -3, 10, 5);
 
-    // Left kicking leg (Messi's iconic left foot!)
     ctx.save();
     ctx.translate(6, -24);
     ctx.rotate(kickSwing);
@@ -793,13 +757,11 @@
     ctx.fillRect(2, 21, 11, 5);
     ctx.restore();
 
-    // FC Barcelona Shorts
     ctx.fillStyle = '#002b5c';
     ctx.beginPath();
     ctx.roundRect(-13, -32, 26, 13, 4);
     ctx.fill();
 
-    // Blaugrana Striped Jersey (#10 MESSI)
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(-15, -62, 30, 32, 7);
@@ -811,13 +773,11 @@
     ctx.fillRect(3, -62, 7, 32);
     ctx.restore();
 
-    // Jersey Number 10
     ctx.fillStyle = '#fbbf24';
     ctx.font = '800 12px "Space Grotesk", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('10', 0, -42);
 
-    // Arms for balance
     ctx.strokeStyle = '#a50044';
     ctx.lineWidth = 6;
     ctx.beginPath();
@@ -827,7 +787,6 @@
     ctx.lineTo(25, -42);
     ctx.stroke();
 
-    // Head & Messi Hair/Beard silhouette
     ctx.fillStyle = '#eab676';
     ctx.beginPath();
     ctx.arc(0, -72, 10, 0, Math.PI * 2);
@@ -839,7 +798,6 @@
 
     ctx.restore();
 
-    // 11. Celebration Confetti
     state.confetti.forEach(function (c) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, c.life);
@@ -848,7 +806,6 @@
       ctx.restore();
     });
 
-    // 12. Goal / Save Result Banner Overlay
     if (state.phase === 'result' && state.bannerText) {
       ctx.save();
       const boxW = Math.min(cw * 0.82, 390);
@@ -856,7 +813,7 @@
       const bx0 = (cw - boxW) * 0.5;
       const by0 = ch * 0.43;
 
-      ctx.fillStyle = 'rgba(7, 13, 25, 0.88)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
       ctx.strokeStyle = state.bannerColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -876,7 +833,6 @@
     }
   }
 
-  // Main 60fps requestAnimationFrame Loop
   let lastFrame = performance.now();
   function loop(now) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
