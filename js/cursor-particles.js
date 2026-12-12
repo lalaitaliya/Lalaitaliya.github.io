@@ -1,7 +1,8 @@
 /* ==========================================================================
-   Interactive Hobby & Interest Cursor / Touch Background Engine
-   Renders crisp vector stars & hobby symbols (football, music, cooking,
-   swimming, math, gaming/auto telemetry) around mouse & touch points.
+   Interactive Starfield Background (Desktop Mouse + Mobile Touch)
+   - Black background with normal-sized white & warm yellow stars.
+   - Faint by default; bright and softly glowing around cursor/touch point.
+   - Smoothly fades when pointer moves away; 60fps requestAnimationFrame.
    ========================================================================== */
 
 (function () {
@@ -13,31 +14,20 @@
   let height = 0;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  // Pointer state (active immediately from first move or touch)
   const pointer = {
     x: -9999,
     y: -9999,
     active: false,
-    lastSpawnTime: 0,
-    pulse: 0
+    lastMoveTime: 0
   };
 
-  // Symbol types tied to Lala's interests:
-  // 'star' (sparkles), 'football' (football), 'music' (music),
-  // 'cooking' (culinary whisk/star), 'swim' (swimming waves),
-  // 'math' (pi/sigma), 'auto' (gaming/car telemetry spark)
-  const SYMBOL_TYPES = ['star', 'football', 'music', 'cooking', 'swim', 'math', 'auto'];
-  const PALETTE = [
-    'rgba(29, 78, 216, 0.55)',   // Cobalt blue
-    'rgba(217, 119, 6, 0.58)',   // Warm gold
-    'rgba(2, 132, 199, 0.52)',   // Sky cyan
-    'rgba(165, 0, 68, 0.45)',    // Blaugrana garnet
-    'rgba(5, 150, 105, 0.48)'    // Emerald
+  const STAR_COLORS = [
+    { r: 255, g: 255, b: 255 }, // Crisp white star
+    { r: 254, g: 249, b: 195 }, // Soft pale yellow star
+    { r: 253, g: 224, b: 71 }   // Warm golden yellow star
   ];
 
-  const ambientParticles = [];
-  const trailParticles = [];
-  const MAX_TRAIL = 55;
+  const stars = [];
 
   function resize() {
     width = window.innerWidth;
@@ -48,304 +38,134 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  function createAmbientParticle(index) {
-    const type = SYMBOL_TYPES[index % SYMBOL_TYPES.length];
+  function createStar(i) {
+    const col = STAR_COLORS[i % STAR_COLORS.length];
+    // Balanced normal star radius (1.8px to 3.4px) across desktop & mobile
+    const radius = 1.8 + (i % 5) * 0.36;
     return {
       x: Math.random() * (width || window.innerWidth),
       y: Math.random() * (height || window.innerHeight),
-      vx: (Math.random() - 0.5) * 0.55,
-      vy: (Math.random() - 0.5) * 0.55,
-      baseSize: 11 + Math.random() * 7,
-      scale: 1,
-      angle: Math.random() * Math.PI * 2,
-      spin: (Math.random() - 0.5) * 0.018,
-      type,
-      color: PALETTE[index % PALETTE.length],
-      phase: Math.random() * Math.PI * 2
+      vx: (Math.random() - 0.5) * 0.22,
+      vy: (Math.random() - 0.5) * 0.22,
+      radius,
+      col,
+      boost: 0, // Smoothly rises near cursor/touch and fades away
+      twinklePhase: Math.random() * Math.PI * 2
     };
   }
 
-  function initAmbient() {
-    ambientParticles.length = 0;
+  function initStars() {
+    stars.length = 0;
     const isMobile = width < 768;
-    const count = isMobile ? 28 : 46;
+    const count = isMobile ? 65 : 115;
     for (let i = 0; i < count; i++) {
-      ambientParticles.push(createAmbientParticle(i));
+      stars.push(createStar(i));
     }
   }
 
-  function spawnTrailBurst(x, y, count) {
-    for (let i = 0; i < count; i++) {
-      if (trailParticles.length >= MAX_TRAIL) {
-        trailParticles.shift();
-      }
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 0.8 + Math.random() * 2.4;
-      const type = SYMBOL_TYPES[Math.floor(Math.random() * SYMBOL_TYPES.length)];
-      trailParticles.push({
-        x: x + (Math.random() - 0.5) * 26,
-        y: y + (Math.random() - 0.5) * 26,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 0.35,
-        size: 11 + Math.random() * 8,
-        angle: Math.random() * Math.PI * 2,
-        spin: (Math.random() - 0.5) * 0.07,
-        life: 1.0,
-        decay: 0.016 + Math.random() * 0.012,
-        type,
-        color: PALETTE[Math.floor(Math.random() * PALETTE.length)]
-      });
-    }
-  }
-
-  // Crisp vector glyph renderer
-  function drawSymbol(type, x, y, size, angle, color, alphaMultiplier) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-    ctx.globalAlpha = Math.max(0, Math.min(1, alphaMultiplier));
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 1.65;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    const r = size * 0.55;
-
-    switch (type) {
-      case 'star': {
-        // 4-point sparkle star
-        ctx.beginPath();
-        for (let i = 0; i < 8; i++) {
-          const rad = i % 2 === 0 ? r * 1.15 : r * 0.36;
-          const a = (i * Math.PI) / 4;
-          const px = Math.cos(a) * rad;
-          const py = Math.sin(a) * rad;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-        break;
-      }
-      case 'football': {
-        // Geometric soccer ball circle + center pentagon
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        for (let i = 0; i < 5; i++) {
-          const a = (i * Math.PI * 2) / 5 - Math.PI / 2;
-          const px = Math.cos(a) * (r * 0.42);
-          const py = Math.sin(a) * (r * 0.42);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-        break;
-      }
-      case 'music': {
-        // Eighth note
-        ctx.beginPath();
-        ctx.ellipse(-r * 0.25, r * 0.45, r * 0.34, r * 0.24, -0.35, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(r * 0.05, r * 0.42);
-        ctx.lineTo(r * 0.05, -r * 0.72);
-        ctx.quadraticCurveTo(r * 0.65, -r * 0.55, r * 0.52, -r * 0.15);
-        ctx.stroke();
-        break;
-      }
-      case 'cooking': {
-        // Stylized whisk / culinary star
-        ctx.beginPath();
-        ctx.moveTo(0, r * 0.85);
-        ctx.lineTo(0, r * 0.2);
-        ctx.ellipse(0, -r * 0.32, r * 0.36, r * 0.55, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.ellipse(0, -r * 0.32, r * 0.16, r * 0.55, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        break;
-      }
-      case 'swim': {
-        // Twin smooth water waves
-        for (let row = -1; row <= 1; row += 2) {
-          const oy = row * r * 0.32;
-          ctx.beginPath();
-          ctx.moveTo(-r * 0.85, oy);
-          ctx.quadraticCurveTo(-r * 0.42, oy - r * 0.35, 0, oy);
-          ctx.quadraticCurveTo(r * 0.42, oy + r * 0.35, r * 0.85, oy);
-          ctx.stroke();
-        }
-        break;
-      }
-      case 'math': {
-        // Pi symbol
-        ctx.beginPath();
-        ctx.moveTo(-r * 0.7, -r * 0.45);
-        ctx.lineTo(r * 0.7, -r * 0.45);
-        ctx.moveTo(-r * 0.3, -r * 0.45);
-        ctx.lineTo(-r * 0.35, r * 0.65);
-        ctx.moveTo(r * 0.3, -r * 0.45);
-        ctx.quadraticCurveTo(r * 0.28, r * 0.55, r * 0.55, r * 0.62);
-        ctx.stroke();
-        break;
-      }
-      case 'auto': {
-        // Speedometer / gaming diamond spark
-        ctx.beginPath();
-        ctx.arc(0, r * 0.15, r * 0.82, Math.PI, 0);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(0, r * 0.15);
-        ctx.lineTo(r * 0.48, -r * 0.38);
-        ctx.stroke();
-        break;
-      }
-    }
-
-    ctx.restore();
-  }
-
-  function handlePointerMove(x, y, spawnCount) {
+  function setPointer(x, y) {
     pointer.x = x;
     pointer.y = y;
     pointer.active = true;
-    pointer.pulse = 1;
-
-    const now = performance.now();
-    if (now - pointer.lastSpawnTime > 26) {
-      spawnTrailBurst(x, y, spawnCount);
-      pointer.lastSpawnTime = now;
-    }
+    pointer.lastMoveTime = performance.now();
   }
 
-  // Immediate zero-delay listeners for Desktop Mouse & Mobile Touch
   window.addEventListener('mousemove', function (e) {
-    handlePointerMove(e.clientX, e.clientY, 2);
+    setPointer(e.clientX, e.clientY);
   }, { passive: true });
 
   window.addEventListener('mousedown', function (e) {
-    handlePointerMove(e.clientX, e.clientY, 5);
+    setPointer(e.clientX, e.clientY);
   }, { passive: true });
 
   window.addEventListener('touchstart', function (e) {
     if (e.touches && e.touches.length > 0) {
-      const t = e.touches[0];
-      handlePointerMove(t.clientX, t.clientY, 6);
+      setPointer(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
 
   window.addEventListener('touchmove', function (e) {
     if (e.touches && e.touches.length > 0) {
-      const t = e.touches[0];
-      handlePointerMove(t.clientX, t.clientY, 3);
+      setPointer(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
 
   window.addEventListener('resize', function () {
     resize();
-    if (ambientParticles.length === 0) initAmbient();
+    if (stars.length === 0) initStars();
   }, { passive: true });
 
-  function animate(time) {
-    ctx.clearRect(0, 0, width, height);
+  function drawStar(s, alpha, glowStrength) {
+    const { r, g, b } = s.col;
+    const rad = s.radius * (1 + glowStrength * 0.35);
 
-    const interactRadius = width < 768 ? 190 : 250;
-
-    // Soft glowing aura around active mouse cursor or touch point
-    if (pointer.active && pointer.x > -500) {
-      const aura = ctx.createRadialGradient(
-        pointer.x, pointer.y, 4,
-        pointer.x, pointer.y, interactRadius * 0.85
-      );
-      aura.addColorStop(0, 'rgba(29, 78, 216, 0.11)');
-      aura.addColorStop(0.55, 'rgba(217, 119, 6, 0.05)');
-      aura.addColorStop(1, 'rgba(29, 78, 216, 0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(pointer.x, pointer.y, interactRadius * 0.85, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.save();
+    if (glowStrength > 0.04) {
+      ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',' + Math.min(0.95, glowStrength * 0.85).toFixed(3) + ')';
+      ctx.shadowBlur = 8 + glowStrength * 12;
     }
 
-    // Update & render ambient hobby constellation
-    for (let i = 0; i < ambientParticles.length; i++) {
-      const p = ambientParticles[i];
-      p.x += p.vx;
-      p.y += p.vy;
-      p.angle += p.spin;
+    ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + alpha.toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
+    ctx.fill();
 
-      // Wrap smoothly at viewport edges
-      if (p.x < -30) p.x = width + 30;
-      if (p.x > width + 30) p.x = -30;
-      if (p.y < -30) p.y = height + 30;
-      if (p.y > height + 30) p.y = -30;
+    // Subtle 4-point star sparkle when highlighted near cursor/touch
+    if (glowStrength > 0.25) {
+      const arm = rad * (1.8 + glowStrength * 1.1);
+      ctx.strokeStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + Math.min(0.85, glowStrength * 0.7).toFixed(3) + ')';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(s.x - arm, s.y);
+      ctx.lineTo(s.x + arm, s.y);
+      ctx.moveTo(s.x, s.y - arm);
+      ctx.lineTo(s.x, s.y + arm);
+      ctx.stroke();
+    }
 
-      let targetScale = 1.0;
-      let alpha = 0.42 + Math.sin(time * 0.002 + p.phase) * 0.12;
+    ctx.restore();
+  }
 
-      if (pointer.active) {
-        const dx = pointer.x - p.x;
-        const dy = pointer.y - p.y;
+  function animate(now) {
+    ctx.clearRect(0, 0, width, height);
+
+    const radius = width < 768 ? 145 : 195;
+    const idleTooLong = pointer.active && (now - pointer.lastMoveTime > 1600);
+
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      s.x += s.vx;
+      s.y += s.vy;
+
+      if (s.x < -12) s.x = width + 12;
+      if (s.x > width + 12) s.x = -12;
+      if (s.y < -12) s.y = height + 12;
+      if (s.y > height + 12) s.y = -12;
+
+      let targetBoost = 0;
+      if (pointer.active && !idleTooLong) {
+        const dx = pointer.x - s.x;
+        const dy = pointer.y - s.y;
         const dist = Math.hypot(dx, dy);
-
-        if (dist < interactRadius && dist > 1) {
-          const force = (1 - dist / interactRadius);
-          // Gentle orbital swirl + magnetic attraction around cursor/touch
-          const angleToPointer = Math.atan2(dy, dx);
-          p.x += Math.cos(angleToPointer + 0.65) * force * 2.1;
-          p.y += Math.sin(angleToPointer + 0.65) * force * 2.1;
-          targetScale = 1.0 + force * 0.85;
-          alpha = Math.min(1, alpha + force * 0.55);
-
-          // Draw subtle constellation connector line near cursor/finger
-          ctx.save();
-          ctx.strokeStyle = 'rgba(29, 78, 216, ' + (force * 0.22).toFixed(3) + ')';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(pointer.x, pointer.y);
-          ctx.stroke();
-          ctx.restore();
+        if (dist < radius) {
+          targetBoost = Math.pow(1 - dist / radius, 1.35);
         }
       }
 
-      p.scale += (targetScale - p.scale) * 0.16;
-      drawSymbol(p.type, p.x, p.y, p.baseSize * p.scale, p.angle, p.color, alpha);
-    }
+      // Smooth rise when near cursor/touch and smooth fade when moved away
+      const lerpRate = targetBoost > s.boost ? 0.18 : 0.055;
+      s.boost += (targetBoost - s.boost) * lerpRate;
 
-    // Update & render active cursor/touch orbit & trail symbols
-    for (let i = trailParticles.length - 1; i >= 0; i--) {
-      const tp = trailParticles[i];
-      tp.x += tp.vx;
-      tp.y += tp.vy;
-      tp.vx *= 0.97;
-      tp.vy *= 0.97;
-      tp.angle += tp.spin;
-      tp.life -= tp.decay;
+      const faintBaseAlpha = 0.11 + 0.04 * Math.sin(now * 0.002 + s.twinklePhase);
+      const finalAlpha = Math.min(1, faintBaseAlpha + s.boost * 0.86);
 
-      if (tp.life <= 0) {
-        trailParticles.splice(i, 1);
-        continue;
-      }
-
-      drawSymbol(
-        tp.type,
-        tp.x,
-        tp.y,
-        tp.size * (0.65 + tp.life * 0.55),
-        tp.angle,
-        tp.color,
-        tp.life * 0.95
-      );
+      drawStar(s, finalAlpha, s.boost);
     }
 
     requestAnimationFrame(animate);
   }
 
   resize();
-  initAmbient();
+  initStars();
   requestAnimationFrame(animate);
 })();
